@@ -27,7 +27,7 @@ Le bouton `Coins` selectionne automatiquement `A1`, `A8`, `H1` et `H8`.
 
 Le nouveau mode utilise un echiquier 7x5, de `A` a `G` et de `1` a `5`.
 
-Les cases `D5`, `E5`, `F5` et `G5` sont deja bloquees. Il faut ensuite choisir une seule case inconnue et exactement 6 pieces parmi les 12 pentominos avant de lancer la recherche.
+Il faut choisir exactement 4 cases bloquees, une seule case inconnue et exactement 6 pieces parmi les 12 pentominos avant de lancer la recherche.
 
 ## Version console
 
