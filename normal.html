@@ -308,79 +308,79 @@
         font-size: 20px;
       }
 
-    .legend {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-    }
+      .legend {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+      }
 
-    .legend-item {
-      display: grid;
-      grid-template-columns: 50px 1fr;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-      min-height: 56px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #fff;
-      cursor: grab;
-      font-weight: 800;
-      padding: 7px;
-      user-select: none;
-      touch-action: none;
-    }
+      .legend-item {
+        display: grid;
+        grid-template-columns: 50px 1fr;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        min-height: 56px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        cursor: grab;
+        font-weight: 800;
+        padding: 7px;
+        user-select: none;
+        touch-action: none;
+      }
 
-    .legend-item.active {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
-    }
+      .legend-item.active {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+      }
 
-    .legend-item:active {
-      cursor: grabbing;
-    }
+      .legend-item:active {
+        cursor: grabbing;
+      }
 
-    .swatch {
-      display: grid;
-      grid-template-columns: repeat(5, 8px);
-      grid-template-rows: repeat(5, 8px);
-      gap: 1px;
-      width: 44px;
-      height: 44px;
-      align-content: center;
-      justify-content: center;
-    }
+      .swatch {
+        display: grid;
+        grid-template-columns: repeat(5, 8px);
+        grid-template-rows: repeat(5, 8px);
+        gap: 1px;
+        width: 44px;
+        height: 44px;
+        align-content: center;
+        justify-content: center;
+      }
 
-    .mini-cell {
-      width: 8px;
-      height: 8px;
-      border-radius: 2px;
-      background: transparent;
-    }
+      .mini-cell {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        background: transparent;
+      }
 
-    .mini-cell.filled {
-      border: 1px solid rgba(31, 41, 51, 0.2);
-    }
+      .mini-cell.filled {
+        border: 1px solid rgba(31, 41, 51, 0.2);
+      }
 
-    .drag-preview {
-      position: fixed;
-      left: 0;
-      top: 0;
-      display: grid;
-      gap: 3px;
-      pointer-events: none;
-      z-index: 20;
-      opacity: 0.88;
-      transform: translate(-999px, -999px);
-    }
+      .drag-preview {
+        position: fixed;
+        left: 0;
+        top: 0;
+        display: grid;
+        gap: 3px;
+        pointer-events: none;
+        z-index: 20;
+        opacity: 0.88;
+        transform: translate(-999px, -999px);
+      }
 
-    .drag-preview-cell {
-      width: 22px;
-      height: 22px;
-      border-radius: 5px;
-      border: 1px solid rgba(31, 41, 51, 0.22);
-      box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.12);
-    }
+      .drag-preview-cell {
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
+        border: 1px solid rgba(31, 41, 51, 0.22);
+        box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.12);
+      }
 
       .coords {
         max-height: 270px;
@@ -559,7 +559,7 @@
                   class="limit"
                   type="number"
                   min="1"
-                  max="500"
+                  max="3000"
                   value="50"
                   aria-label="Nombre de solutions a chercher"
                 />
@@ -1014,7 +1014,8 @@
             for (let x = 0; x < 5; x += 1) {
               const mini = document.createElement("span");
               mini.className = `mini-cell ${filled.has(`${x},${y}`) ? "filled" : ""}`;
-              if (filled.has(`${x},${y}`)) mini.style.background = COLORS[piece];
+              if (filled.has(`${x},${y}`))
+                mini.style.background = COLORS[piece];
               swatch.append(mini);
             }
           }
@@ -1202,7 +1203,7 @@
         createBoard();
         const limit = Math.max(
           1,
-          Math.min(500, Number(limitInput.value) || 50),
+          Math.min(3000, Number(limitInput.value) || 50),
         );
         limitInput.value = String(limit);
         setStatus("Calcul en cours...");
@@ -1417,6 +1418,18 @@
           return key(a) === key(b);
         }
 
+        function solutionSignature(solution) {
+          return solution
+            .map(({ piece, cells }) => {
+              const sortedCells = [...cells].sort(
+                (a, b) => a[1] - b[1] || a[0] - b[0],
+              );
+              return `${piece}:${key(sortedCells)}`;
+            })
+            .sort()
+            .join("|");
+        }
+
         function solve(limit, fixed) {
           const rows = buildRows();
           const columns = [
@@ -1434,6 +1447,7 @@
           const activeColumns = new Set(columns);
           const activeRows = new Set(rows.map((_, index) => index));
           const partial = [];
+          const seenSolutions = new Set();
           let found = 0;
 
           function coverRow(rowIndex) {
@@ -1471,10 +1485,16 @@
           function search() {
             if (found >= limit) return;
             if (activeColumns.size === 0) {
+              const solution = partial.map(
+                (rowIndex) => rows[rowIndex].placement,
+              );
+              const signature = solutionSignature(solution);
+              if (seenSolutions.has(signature)) return;
+              seenSolutions.add(signature);
               found += 1;
               postMessage({
                 type: "solution",
-                solution: partial.map((rowIndex) => rows[rowIndex].placement),
+                solution,
               });
               return;
             }

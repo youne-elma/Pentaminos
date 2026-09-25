@@ -427,7 +427,7 @@
                 <button id="unknownModeBtn" class="btn secondary mode-btn" type="button">Mode inconnue</button>
               </div>
               <div class="control-row">
-                <input id="limitInput" class="limit" type="number" min="1" max="500" value="50" aria-label="Nombre de solutions a chercher" />
+                <input id="limitInput" class="limit" type="number" min="1" max="3000" value="50" aria-label="Nombre de solutions a chercher" />
                 <button id="resetBtn" class="btn secondary" type="button">Reinitialiser</button>
               </div>
             </div>
@@ -812,7 +812,7 @@
         }
         clearSolutions();
         createBoard();
-        const limit = Math.max(1, Math.min(500, Number(limitInput.value) || 50));
+        const limit = Math.max(1, Math.min(3000, Number(limitInput.value) || 50));
         limitInput.value = String(limit);
         running = true;
         setControls();
@@ -934,6 +934,16 @@
           return rows;
         }
 
+        function solutionSignature(solution) {
+          return solution
+            .map(({ piece, cells }) => {
+              const sortedCells = [...cells].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+              return `${piece}:${key(sortedCells)}`;
+            })
+            .sort()
+            .join("|");
+        }
+
         function solve(limit) {
           const rows = buildRows();
           const columns = [
@@ -948,6 +958,7 @@
           const activeColumns = new Set(columns);
           const activeRows = new Set(rows.map((_, index) => index));
           const partial = [];
+          const seenSolutions = new Set();
           let found = 0;
 
           function coverRow(rowIndex) {
@@ -979,10 +990,14 @@
           function search() {
             if (found >= limit) return;
             if (activeColumns.size === 0) {
+              const solution = partial.map((rowIndex) => rows[rowIndex].placement);
+              const signature = solutionSignature(solution);
+              if (seenSolutions.has(signature)) return;
+              seenSolutions.add(signature);
               found += 1;
               postMessage({
                 type: "solution",
-                solution: partial.map((rowIndex) => rows[rowIndex].placement),
+                solution,
               });
               return;
             }
