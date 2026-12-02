@@ -17,6 +17,15 @@
         <div id="status" class="status" role="status">Choisis une pièce à poser.</div>
       </header>
 
+      <div class="control-row midmar-modes" role="group" aria-label="Mode MidMar">
+        <button class="btn secondary mode-btn active" type="button" data-mode="normal" aria-pressed="true">
+          Normal algorithme X de knuth
+        </button>
+        <button class="btn secondary mode-btn" type="button" data-mode="youness" aria-pressed="false">
+          solution youness
+        </button>
+      </div>
+
       <div class="layout">
         <div class="board-wrap">
           <div id="board" class="board" aria-label="Échiquier 8 par 8"></div>
@@ -58,6 +67,7 @@
     </main>
 
     <script src="pentomino-8x8.js"></script>
+    <script src="midmar-youness.js"></script>
     <script>
       const SOLUTION_LIMIT = 50;
       const blockedCells = new Set(DEFAULT_BLOCKED);
@@ -66,6 +76,7 @@
       const coordsEl = document.querySelector("#coords");
       const coordsPanel = document.querySelector("#coordsPanel");
       const statusEl = document.querySelector("#status");
+      const modeButtons = document.querySelectorAll(".midmar-modes button");
       const legendEl = document.querySelector("#legend");
       const placedCountEl = document.querySelector("#placedCount");
       const solveBtn = document.querySelector("#solveBtn");
@@ -75,7 +86,10 @@
       const prevBtn = document.querySelector("#prevBtn");
       const nextBtn = document.querySelector("#nextBtn");
 
+      let mode = "normal";
       let referenceSolution = null;
+      let allYounessTilings = null;
+      let compatibleYounessTilings = null;
       let solutions = null;
       let currentIndex = -1;
       let cancelSearch = null;
@@ -89,7 +103,9 @@
         solveBtn.disabled = Boolean(cancelSearch && !referenceSolution && !viewing);
         prevBtn.disabled = currentIndex <= 0;
         nextBtn.disabled = !viewing || currentIndex >= count - 1;
-        solutionNoEl.textContent = count ? `${currentIndex + 1} / ${count}` : "—";
+        solutionNoEl.textContent = viewing && count
+          ? `${currentIndex + 1} / ${count}`
+          : "—";
       }
 
       function updateControls() {
@@ -106,12 +122,16 @@
           );
         }
         placedCountEl.textContent = `${fixedPlacements.size} / ${PIECES.length} posées`;
-        resetBtn.disabled = !cancelSearch && !referenceSolution;
+        resetBtn.disabled =
+          !cancelSearch && !referenceSolution && fixedPlacements.size === 0 && currentIndex < 0;
         updateNavigation();
       }
 
       function render() {
-        const solution = solutions?.[currentIndex];
+        const selected = solutions?.[currentIndex];
+        const solution = selected && mode === "youness"
+          ? expandYounessTiling(selected)
+          : selected;
         renderPentominoBoard({
           boardEl,
           coordsEl,
@@ -165,38 +185,97 @@
         }
       }
 
-      function placePiece(piece) {
-        const placement = referenceSolution.find((entry) => entry.piece === piece);
+      function withYounessTilings(useTilings) {
+        const cached = compatibleYounessTilings ?? allYounessTilings;
+        if (cached) {
+          useTilings(cached);
+          return;
+        }
+        if (cancelSearch) return;
+
+        statusEl.textContent = "Recherche de tous les pavages…";
+        try {
+          cancelSearch = startYounessSearch({
+            onProgress(count) {
+              statusEl.textContent =
+                `${count.toLocaleString("fr-FR")} pavages trouvés. Recherche en cours…`;
+            },
+            onDone(tilings) {
+              cancelSearch = null;
+              if (tilings.length === 0) {
+                searchFailed("Aucun pavage trouvé.");
+                return;
+              }
+              allYounessTilings = tilings;
+              useTilings(tilings);
+            },
+            onError() {
+              searchFailed("Le calcul a échoué. Tu peux réessayer.");
+            },
+          });
+          updateControls();
+        } catch {
+          searchFailed("Impossible de démarrer le calcul.");
+        }
+      }
+
+      function placePiece(placement, message = `Pièce ${placement.piece} posée.`) {
         clearSolutions();
-        fixedPlacements.set(piece, placement);
+        fixedPlacements.set(placement.piece, placement);
         render();
         statusEl.textContent = fixedPlacements.size === PIECES.length
           ? "Plateau complété."
-          : `Pièce ${piece} posée.`;
+          : message;
       }
 
       function choosePiece(piece) {
         if (fixedPlacements.has(piece)) return;
+        if (mode === "youness") {
+          withYounessTilings((tilings) => {
+            const best = chooseYounessPlacement(tilings, piece, fixedPlacements);
+            compatibleYounessTilings = best.tilings;
+            const neighbors = best.neighborCount === 1 ? "pièce voisine" : "pièces voisines";
+            placePiece(
+              best.placement,
+              `Pièce ${piece} posée. ${best.neighborCount} ${neighbors} dans le pavage final.`,
+            );
+          });
+          return;
+        }
+
+        const placeFromReference = () => {
+          placePiece(referenceSolution.find((entry) => entry.piece === piece));
+        };
         if (referenceSolution) {
-          placePiece(piece);
+          placeFromReference();
         } else if (!cancelSearch) {
           statusEl.textContent = "Recherche d’un pavage complet…";
           search(1, (solution) => {
             referenceSolution = solution;
-            placePiece(piece);
+            placeFromReference();
           }, () => searchFailed("Aucun pavage trouvé."));
         }
       }
 
       function toggleSolution() {
         if (currentIndex >= 0) {
-          if (referenceSolution) currentIndex = -1;
+          if (referenceSolution || mode === "youness") currentIndex = -1;
           else clearSolutions();
           render();
           showPlacementPrompt();
           return;
         }
         if (cancelSearch && !referenceSolution) return;
+
+        if (mode === "youness") {
+          withYounessTilings((tilings) => {
+            solutions = tilings;
+            currentIndex = 0;
+            render();
+            statusEl.textContent = "Solution affichée.";
+          });
+          return;
+        }
 
         currentIndex = 0;
         if (solutions || fixedPlacements.size === PIECES.length) {
@@ -237,9 +316,23 @@
       function reset() {
         clearSolutions();
         referenceSolution = null;
+        compatibleYounessTilings = null;
         fixedPlacements.clear();
         render();
         showPlacementPrompt();
+      }
+
+      for (const button of modeButtons) {
+        button.addEventListener("click", () => {
+          if (mode === button.dataset.mode) return;
+          mode = button.dataset.mode;
+          for (const option of modeButtons) {
+            const active = option === button;
+            option.classList.toggle("active", active);
+            option.setAttribute("aria-pressed", String(active));
+          }
+          reset();
+        });
       }
 
       solveBtn.addEventListener("click", toggleSolution);

@@ -448,6 +448,15 @@ h1 {
   text-align: center;
 }
 
+.midmar-modes {
+  margin-bottom: 14px;
+}
+
+.midmar-modes .mode-btn {
+  white-space: normal;
+  text-align: center;
+}
+
 .midmar .legend {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;

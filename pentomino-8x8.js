@@ -285,7 +285,15 @@ function setPentominoButtonShape(button, shape) {
   }
 }
 
-function startPentominoSearch({ limit, blocked, fixed, onSolution, onDone, onError }) {
+function startPentominoSearch({
+  limit,
+  blocked,
+  fixed,
+  orientationsByPiece = PIECE_ORIENTATIONS,
+  onSolution,
+  onDone,
+  onError,
+}) {
   const source = `(${solverWorker.toString()})(${solutionSignature.toString()})`;
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   let worker = null;
@@ -318,7 +326,7 @@ function startPentominoSearch({ limit, blocked, fixed, onSolution, onDone, onErr
       limit,
       blocked: [...blocked],
       fixed: [...fixed],
-      orientationsByPiece: PIECE_ORIENTATIONS,
+      orientationsByPiece,
     });
   } catch (error) {
     cancel();
@@ -379,8 +387,10 @@ function solverWorker(solutionSignature) {
           ) {
             const placed = shape.map(([x, y]) => [x + xOffset, y + yOffset]);
             if (placed.every(([x, y]) => board.has(`${x},${y}`))) {
-              const columns = new Set([`piece:${piece}`]);
-              for (const [x, y] of placed) columns.add(`cell:${x},${y}`);
+              const columns = [
+                `piece:${piece}`,
+                ...placed.map(([x, y]) => `cell:${x},${y}`),
+              ];
               placements.push({
                 placement: { piece, cells: placed },
                 columns,
@@ -417,55 +427,74 @@ function solverWorker(solutionSignature) {
       ...[...pieces.keys()].map((piece) => `piece:${piece}`),
       ...[...board].map((cell) => `cell:${cell}`),
     ];
-    const columnToRows = new Map(
-      columns.map((column) => [column, new Set()]),
-    );
-    rows.forEach((row, index) => {
-      for (const column of row.columns)
-        columnToRows.get(column).add(index);
-    });
+    const columnCount = columns.length;
+    const columnIndex = new Map(columns.map((key, index) => [key, index]));
+    const rowSize = 6; // Une contrainte pour la pièce et une pour chacune de ses cinq cases.
+    const nodeCount = columnCount + rows.length * rowSize;
+    // Chaque colonne forme une liste circulaire de placements encore disponibles.
+    const up = new Int32Array(nodeCount);
+    const down = new Int32Array(nodeCount);
+    const columnOf = new Int32Array(nodeCount);
+    const rowStart = new Int32Array(nodeCount);
+    const columnSizes = new Int32Array(columnCount);
+    const root = columnCount;
+    const previousColumn = new Int32Array(columnCount + 1);
+    const nextColumn = new Int32Array(columnCount + 1);
 
-    const activeColumns = new Set(columns);
-    const activeRows = new Set(rows.map((_, index) => index));
+    for (let column = 0; column < columnCount; column += 1) {
+      up[column] = column;
+      down[column] = column;
+      previousColumn[column] = column === 0 ? root : column - 1;
+      nextColumn[column] = column + 1;
+    }
+    previousColumn[root] = columnCount === 0 ? root : columnCount - 1;
+    nextColumn[root] = 0;
+    for (const [index, row] of rows.entries()) {
+      const first = columnCount + index * rowSize;
+      for (const [offset, key] of row.columns.entries()) {
+        const node = first + offset;
+        const column = columnIndex.get(key);
+        rowStart[node] = first;
+        columnOf[node] = column;
+        up[node] = up[column];
+        down[node] = column;
+        down[up[column]] = node;
+        up[column] = node;
+        columnSizes[column] += 1;
+      }
+    }
+
     const partial = [];
     const seenSolutions = new Set();
     let found = 0;
 
-    function coverRow(rowIndex) {
-      const row = rows[rowIndex];
-      const removedColumns = [];
-      const removedRows = [];
-      partial.push(rowIndex);
-
-      for (const coveredColumn of row.columns) {
-        if (activeColumns.delete(coveredColumn))
-          removedColumns.push(coveredColumn);
-        for (const conflictingRow of columnToRows.get(coveredColumn)) {
-          if (activeRows.delete(conflictingRow))
-            removedRows.push(conflictingRow);
+    function cover(column) {
+      for (let node = down[column]; node !== column; node = down[node]) {
+        const first = rowStart[node];
+        for (let member = first; member < first + rowSize; member += 1) {
+          if (member === node) continue;
+          down[up[member]] = down[member];
+          up[down[member]] = up[member];
+          columnSizes[columnOf[member]] -= 1;
         }
       }
-
-      return { removedColumns, removedRows };
     }
 
-    function uncoverRow(covered) {
-      for (const removedRow of covered.removedRows)
-        activeRows.add(removedRow);
-      for (const removedColumn of covered.removedColumns)
-        activeColumns.add(removedColumn);
-      partial.pop();
-    }
-
-    function intersectionCount(a, b) {
-      let count = 0;
-      for (const item of a) if (b.has(item)) count += 1;
-      return count;
+    function uncover(column) {
+      for (let node = up[column]; node !== column; node = up[node]) {
+        const first = rowStart[node];
+        for (let member = first + rowSize - 1; member >= first; member -= 1) {
+          if (member === node) continue;
+          down[up[member]] = member;
+          up[down[member]] = member;
+          columnSizes[columnOf[member]] += 1;
+        }
+      }
     }
 
     function search() {
       if (found >= limit) return;
-      if (activeColumns.size === 0) {
+      if (nextColumn[root] === root) {
         const solution = [
           ...fixed,
           ...partial.map((rowIndex) => rows[rowIndex].placement),
@@ -474,39 +503,43 @@ function solverWorker(solutionSignature) {
         if (seenSolutions.has(signature)) return;
         seenSolutions.add(signature);
         found += 1;
-        postMessage({
-          type: "solution",
-          solution,
-        });
+        postMessage({ type: "solution", solution });
         return;
       }
 
-      let bestColumn = null;
-      let bestSize = Infinity;
-      for (const column of activeColumns) {
-        const size = intersectionCount(
-          columnToRows.get(column),
-          activeRows,
-        );
-        if (size < bestSize) {
-          bestColumn = column;
-          bestSize = size;
-          if (size === 0) break;
+      let bestColumn = nextColumn[root];
+      for (let column = bestColumn; column !== root; column = nextColumn[column]) {
+        if (columnSizes[column] === 0) return;
+        if (columnSizes[column] < columnSizes[bestColumn]) bestColumn = column;
+      }
+      // La colonne choisie est commune à toutes les branches de cette étape.
+      cover(bestColumn);
+      for (let node = down[bestColumn]; node !== bestColumn; node = down[node]) {
+        const first = rowStart[node];
+        for (let member = first; member < first + rowSize; member += 1) {
+          const column = columnOf[member];
+          nextColumn[previousColumn[column]] = nextColumn[column];
+          previousColumn[nextColumn[column]] = previousColumn[column];
+          if (member !== node) cover(column);
         }
-      }
-      if (bestSize === 0) return;
-
-      const candidates = [...columnToRows.get(bestColumn)].filter((row) =>
-        activeRows.has(row),
-      );
-      for (const rowIndex of candidates) {
-        const covered = coverRow(rowIndex);
-
+        partial.push((first - columnCount) / rowSize);
         search();
-
-        uncoverRow(covered);
-        if (found >= limit) return;
+        partial.pop();
+        for (let member = first + rowSize - 1; member >= first; member -= 1) {
+          if (member !== node) uncover(columnOf[member]);
+        }
+        // Ajouter les colonnes en fin de liste conserve l'ordre historique des essais.
+        for (let member = first; member < first + rowSize; member += 1) {
+          const column = columnOf[member];
+          const last = previousColumn[root];
+          previousColumn[column] = last;
+          nextColumn[column] = root;
+          nextColumn[last] = column;
+          previousColumn[root] = column;
+        }
+        if (found >= limit) break;
       }
+      uncover(bestColumn);
     }
 
     search();

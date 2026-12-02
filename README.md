@@ -32,9 +32,12 @@ Il faut choisir exactement 4 cases bloquees, une seule case inconnue et exacteme
 
 ## MidMar
 
-Les quatre coins du plateau 8 × 8 sont bloqués. Clique sur les pièces une par une, dans l'ordre de ton choix. La première sélection lance le calcul d'un pavage complet. Chaque sélection affiche ensuite la pose prévue pour cette pièce.
+Les quatre coins du plateau 8 × 8 sont bloqués. Clique sur les pièces une par une, dans l'ordre de ton choix.
 
-Le bouton **Voir la solution** affiche les douze pièces et leurs coordonnées à tout moment. **Précédente** et **Suivante** parcourent les solutions compatibles avec les poses déjà effectuées. **Masquer la solution** revient au plateau en cours et **Recommencer** démarre un nouveau plateau.
+- **Normal algorithme X de knuth** trouve un premier pavage complet, puis affiche la pose prévue pour chaque pièce choisie.
+- **solution youness** examine tous les pavages complets et pose la pièce choisie là où elle partage un côté avec le plus de pièces distinctes. En cas d'égalité, elle favorise les contacts avec les pièces déjà posées. Les pavages compatibles conservent les poses et les scores obtenus.
+
+Le bouton **Voir la solution** affiche les douze pièces et leurs coordonnées à tout moment. **Précédente** et **Suivante** parcourent les solutions compatibles avec les poses déjà effectuées. **Masquer la solution** revient au plateau en cours. **Recommencer** ou le choix d'un autre mode démarre un nouveau plateau.
 
 ## Version console
 
