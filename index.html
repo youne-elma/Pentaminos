@@ -69,7 +69,7 @@
 
       .choices {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 16px;
       }
 
@@ -126,7 +126,7 @@
         background: #222831;
       }
 
-      .open {
+      .choice .open {
         width: fit-content;
         min-height: 42px;
         display: inline-flex;
@@ -150,10 +150,7 @@
     <main class="app">
       <header>
         <h1>Pentaminos</h1>
-        <p>
-          Choisis le mode de jeu: le solveur 8x8 classique ou la nouvelle
-          variante 7x5 avec 6 pieces et une case inconnue.
-        </p>
+        <p>Choisis ton mode de jeu.</p>
       </header>
 
       <section class="choices" aria-label="Modes pentaminos">
@@ -182,6 +179,18 @@
             <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
             <i></i><i></i><i></i><i></i><i></i><i></i><i></i>
             <i></i><i></i><i></i><i class="blocked"></i><i class="blocked"></i><i class="blocked"></i><i class="blocked"></i>
+          </span>
+          <span class="open">Ouvrir</span>
+        </a>
+
+        <a class="choice" href="midmar.html">
+          <strong>MidMar</strong>
+          <span>Plateau 8 × 8, quatre coins bloqués. Choisis les pièces et laisse le solveur les placer.</span>
+          <span class="board-icon" style="--cols: 8; --rows: 4" aria-hidden="true">
+            <i class="blocked"></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="blocked"></i>
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            <i class="blocked"></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="blocked"></i>
           </span>
           <span class="open">Ouvrir</span>
         </a>

@@ -2,10 +2,11 @@
 
 Interface web pour trouver des solutions de pentaminos.
 
-La page d'accueil `index.html` propose deux modes :
+La page d'accueil `index.html` propose trois modes.
 
 - `Pentaminos Extreme` : solveur 8x8 historique dans `normal.html`.
 - `Pentaminos Easy pro` : variante 7x5 dans `new-pentomino.html`.
+- `MidMar` utilise le plateau 8 × 8 pour poser automatiquement les pièces choisies dans `midmar.html`.
 
 ## Pentaminos Extreme
 
@@ -28,6 +29,12 @@ Le bouton `Coins` selectionne automatiquement `A1`, `A8`, `H1` et `H8`.
 Le nouveau mode utilise un echiquier 7x5, de `A` a `G` et de `1` a `5`.
 
 Il faut choisir exactement 4 cases bloquees, une seule case inconnue et exactement 6 pieces parmi les 12 pentominos avant de lancer la recherche.
+
+## MidMar
+
+Les quatre coins du plateau 8 × 8 sont bloqués. Clique sur les pièces une par une, dans l'ordre de ton choix. La première sélection lance le calcul d'un pavage complet. Chaque sélection affiche ensuite la pose prévue pour cette pièce.
+
+Le bouton **Voir la solution** affiche les douze pièces et leurs coordonnées à tout moment. **Précédente** et **Suivante** parcourent les solutions compatibles avec les poses déjà effectuées. **Masquer la solution** revient au plateau en cours et **Recommencer** démarre un nouveau plateau.
 
 ## Version console
 

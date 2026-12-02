@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MidMar — Pentaminos</title>
+    <link rel="stylesheet" href="pentomino-8x8.css" />
+  </head>
+  <body class="midmar">
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <a class="home-link" href="index.html">Accueil</a>
+          <h1>MidMar</h1>
+          <p class="subtitle">Plateau 8 × 8 avec les quatre coins bloqués</p>
+        </div>
+        <div id="status" class="status" role="status">Choisis une pièce à poser.</div>
+      </header>
+
+      <div class="layout">
+        <div class="board-wrap">
+          <div id="board" class="board" aria-label="Échiquier 8 par 8"></div>
+        </div>
+
+        <aside class="side">
+          <section class="panel">
+            <div class="palette-heading">
+              <h2>Pièces</h2>
+              <span id="placedCount">0 / 12 posées</span>
+            </div>
+            <div id="legend" class="legend"></div>
+          </section>
+
+          <section class="panel controls" aria-label="Commandes">
+            <div class="control-row">
+              <button id="solveBtn" class="btn" type="button" aria-expanded="false" aria-controls="solutionNav">
+                Voir la solution
+              </button>
+              <button id="resetBtn" class="btn secondary" type="button" disabled>
+                Recommencer
+              </button>
+            </div>
+            <div id="solutionNav" hidden>
+              <div class="control-row">
+                <button id="prevBtn" class="btn secondary" type="button" disabled>Précédente</button>
+                <span id="solutionNo" class="solution-no"></span>
+                <button id="nextBtn" class="btn secondary" type="button" disabled>Suivante</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="coordsPanel" class="panel coords-panel" hidden>
+            <h2>Coordonnées</h2>
+            <div id="coords" class="coords"></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <script src="pentomino-8x8.js"></script>
+    <script>
+      const SOLUTION_LIMIT = 50;
+      const blockedCells = new Set(DEFAULT_BLOCKED);
+      const fixedPlacements = new Map();
+      const boardEl = document.querySelector("#board");
+      const coordsEl = document.querySelector("#coords");
+      const coordsPanel = document.querySelector("#coordsPanel");
+      const statusEl = document.querySelector("#status");
+      const legendEl = document.querySelector("#legend");
+      const placedCountEl = document.querySelector("#placedCount");
+      const solveBtn = document.querySelector("#solveBtn");
+      const resetBtn = document.querySelector("#resetBtn");
+      const solutionNav = document.querySelector("#solutionNav");
+      const solutionNoEl = document.querySelector("#solutionNo");
+      const prevBtn = document.querySelector("#prevBtn");
+      const nextBtn = document.querySelector("#nextBtn");
+
+      let referenceSolution = null;
+      let solutions = null;
+      let currentIndex = -1;
+      let cancelSearch = null;
+
+      function updateNavigation() {
+        const viewing = currentIndex >= 0;
+        const count = solutions?.length ?? 0;
+        solutionNav.hidden = !viewing;
+        solveBtn.textContent = viewing ? "Masquer la solution" : "Voir la solution";
+        solveBtn.setAttribute("aria-expanded", String(viewing));
+        solveBtn.disabled = Boolean(cancelSearch && !referenceSolution && !viewing);
+        prevBtn.disabled = currentIndex <= 0;
+        nextBtn.disabled = !viewing || currentIndex >= count - 1;
+        solutionNoEl.textContent = count ? `${currentIndex + 1} / ${count}` : "—";
+      }
+
+      function updateControls() {
+        const findingFirst = Boolean(cancelSearch && !referenceSolution);
+        for (const item of legendEl.children) {
+          const piece = item.dataset.piece;
+          const placement = fixedPlacements.get(piece);
+          item.disabled = findingFirst || Boolean(placement);
+          item.classList.toggle("placed", Boolean(placement));
+          item.lastElementChild.textContent = placement ? `${piece} ✓` : piece;
+          item.setAttribute(
+            "aria-label",
+            placement ? `Pièce ${piece} posée` : `Poser la pièce ${piece}`,
+          );
+        }
+        placedCountEl.textContent = `${fixedPlacements.size} / ${PIECES.length} posées`;
+        resetBtn.disabled = !cancelSearch && !referenceSolution;
+        updateNavigation();
+      }
+
+      function render() {
+        const solution = solutions?.[currentIndex];
+        renderPentominoBoard({
+          boardEl,
+          coordsEl,
+          placements: solution ?? fixedPlacements.values(),
+          blockedCells,
+          fixedPlacements,
+          fixedLabel: "Posée",
+        });
+        coordsPanel.hidden = !solution && fixedPlacements.size === 0;
+        updateControls();
+      }
+
+      function clearSolutions() {
+        cancelSearch?.();
+        cancelSearch = null;
+        solutions = null;
+        currentIndex = -1;
+      }
+
+      function showPlacementPrompt() {
+        statusEl.textContent = fixedPlacements.size === PIECES.length
+          ? "Plateau complété."
+          : "Choisis une pièce à poser.";
+      }
+
+      function searchFailed(message) {
+        clearSolutions();
+        render();
+        statusEl.textContent = message;
+      }
+
+      function search(limit, onSolution, onDone) {
+        try {
+          cancelSearch = startPentominoSearch({
+            limit,
+            blocked: blockedCells,
+            fixed: fixedPlacements.values(),
+            onSolution,
+            onDone() {
+              cancelSearch = null;
+              onDone();
+              updateControls();
+            },
+            onError() {
+              searchFailed("Le calcul a échoué. Tu peux réessayer.");
+            },
+          });
+          updateControls();
+        } catch {
+          searchFailed("Impossible de démarrer le calcul.");
+        }
+      }
+
+      function placePiece(piece) {
+        const placement = referenceSolution.find((entry) => entry.piece === piece);
+        clearSolutions();
+        fixedPlacements.set(piece, placement);
+        render();
+        statusEl.textContent = fixedPlacements.size === PIECES.length
+          ? "Plateau complété."
+          : `Pièce ${piece} posée.`;
+      }
+
+      function choosePiece(piece) {
+        if (fixedPlacements.has(piece)) return;
+        if (referenceSolution) {
+          placePiece(piece);
+        } else if (!cancelSearch) {
+          statusEl.textContent = "Recherche d’un pavage complet…";
+          search(1, (solution) => {
+            referenceSolution = solution;
+            placePiece(piece);
+          }, () => searchFailed("Aucun pavage trouvé."));
+        }
+      }
+
+      function toggleSolution() {
+        if (currentIndex >= 0) {
+          if (referenceSolution) currentIndex = -1;
+          else clearSolutions();
+          render();
+          showPlacementPrompt();
+          return;
+        }
+        if (cancelSearch && !referenceSolution) return;
+
+        currentIndex = 0;
+        if (solutions || fixedPlacements.size === PIECES.length) {
+          solutions ??= [referenceSolution];
+          render();
+          statusEl.textContent = cancelSearch
+            ? "Recherche de solutions compatibles…"
+            : "Solution affichée.";
+          return;
+        }
+
+        solutions = referenceSolution ? [referenceSolution] : [];
+        const referenceKey = referenceSolution && solutionSignature(referenceSolution);
+        render();
+        statusEl.textContent = referenceSolution
+          ? "Recherche de solutions compatibles…"
+          : "Recherche d’un pavage complet…";
+        search(SOLUTION_LIMIT, (solution) => {
+          if (solutions.length === SOLUTION_LIMIT) return;
+          if (referenceKey && referenceKey === solutionSignature(solution)) return;
+          referenceSolution ??= solution;
+          solutions.push(solution);
+          if (solutions.length === 1) render();
+          else updateNavigation();
+        }, () => {
+          if (solutions.length === 0) searchFailed("Aucun pavage trouvé.");
+          else if (currentIndex >= 0) statusEl.textContent = "Solution affichée.";
+        });
+      }
+
+      function navigate(offset) {
+        const index = currentIndex + offset;
+        if (currentIndex < 0 || !solutions?.[index]) return;
+        currentIndex = index;
+        render();
+      }
+
+      function reset() {
+        clearSolutions();
+        referenceSolution = null;
+        fixedPlacements.clear();
+        render();
+        showPlacementPrompt();
+      }
+
+      solveBtn.addEventListener("click", toggleSolution);
+      resetBtn.addEventListener("click", reset);
+      prevBtn.addEventListener("click", () => navigate(-1));
+      nextBtn.addEventListener("click", () => navigate(1));
+
+      createPentominoBoard(boardEl);
+      for (const piece of PIECES) {
+        const item = createPentominoButton(piece);
+        item.addEventListener("click", () => choosePiece(piece));
+        legendEl.append(item);
+      }
+      render();
+    </script>
+  </body>
+</html>
