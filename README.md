@@ -35,9 +35,11 @@ Il faut choisir exactement 4 cases bloquees, une seule case inconnue et exacteme
 Les quatre coins du plateau 8 × 8 sont bloqués. Clique sur les pièces une par une, dans l'ordre de ton choix.
 
 - **Normal algorithme X de knuth** pose la première pièce à partir d'un pavage complet. Chaque pièce suivante doit partager un côté avec au moins une pièce déjà posée. Si aucune solution ne permet ce contact, choisis une autre pièce. Le compteur indique le nombre de pavages compatibles après chaque pose acceptée. Avant la première pose, **Voir la solution** génère jusqu'à 50 pavages.
-- **solution youness** examine tous les pavages complets et pose la pièce choisie là où elle partage un côté avec le plus de pièces distinctes. En cas d'égalité, elle favorise les contacts avec les pièces déjà posées. Les pavages compatibles conservent les poses et les scores obtenus.
+- **solution youness** exige que chaque pièce, après la première, partage un côté avec la dernière pièce posée. Parmi les poses qui respectent cette règle, le mode choisit celle qui touche le plus de pièces distinctes. En cas d'égalité, il favorise les contacts avec les pièces déjà posées. Les pavages compatibles conservent les poses et les scores obtenus.
 
-Le bouton **Voir la solution** affiche les douze pièces et leurs coordonnées à tout moment. **Précédente** et **Suivante** parcourent les solutions compatibles avec les poses déjà effectuées. **Masquer la solution** revient au plateau en cours. **Recommencer** ou le choix d'un autre mode démarre un nouveau plateau.
+Dans les deux modes, **Voir la solution** affiche les douze pièces, leurs coordonnées et le nombre de pavages disponibles. **Précédente** et **Suivante** parcourent ces pavages. **Masquer** revient aux poses en cours.
+
+Pour changer une pièce, reclique dessus dans la palette ou sur le plateau. Le jeu revient juste avant sa pose et annule les poses suivantes. Tu peux alors choisir une autre pièce. **Recommencer** ou le choix d'un autre mode démarre un nouveau plateau.
 
 ## Version console
 

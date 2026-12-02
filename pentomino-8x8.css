@@ -478,8 +478,16 @@ h1 {
   border-color: var(--accent);
 }
 
-.midmar .legend-item.placed {
-  cursor: default;
+.midmar-undo-note {
+  margin: 8px 0 0;
+}
+
+.midmar .cell.fixed {
+  cursor: pointer;
+}
+
+.midmar .btn[hidden] {
+  display: none;
 }
 
 .midmar .swatch {

@@ -38,16 +38,22 @@
               <span id="placedCount">0 / 12 posées</span>
             </div>
             <div id="legend" class="legend"></div>
+            <p id="undoNote" class="fixed-note midmar-undo-note" hidden>
+              Reclique une pièce posée pour annuler cette pose et les suivantes.
+            </p>
           </section>
 
           <section class="panel controls" aria-label="Commandes">
-            <div id="normalCountPanel" class="metric">
-              <span id="normalCountLabel">Solutions générées</span>
-              <strong id="normalCount">0</strong>
+            <div class="metric">
+              <span id="solutionCountLabel">Solutions générées</span>
+              <strong id="solutionCount">0</strong>
             </div>
             <div class="control-row">
               <button id="solveBtn" class="btn" type="button" aria-expanded="false" aria-controls="solutionNav">
                 Voir la solution
+              </button>
+              <button id="hideSolutionBtn" class="btn secondary" type="button" hidden>
+                Masquer
               </button>
               <button id="resetBtn" class="btn secondary" type="button" disabled>
                 Recommencer
@@ -76,6 +82,7 @@
       const SOLUTION_LIMIT = 50;
       const blockedCells = new Set(DEFAULT_BLOCKED);
       const fixedPlacements = new Map();
+      const moves = [];
       const boardEl = document.querySelector("#board");
       const coordsEl = document.querySelector("#coords");
       const coordsPanel = document.querySelector("#coordsPanel");
@@ -83,10 +90,11 @@
       const modeButtons = document.querySelectorAll(".midmar-modes button");
       const legendEl = document.querySelector("#legend");
       const placedCountEl = document.querySelector("#placedCount");
-      const normalCountPanel = document.querySelector("#normalCountPanel");
-      const normalCountLabel = document.querySelector("#normalCountLabel");
-      const normalCountEl = document.querySelector("#normalCount");
+      const undoNote = document.querySelector("#undoNote");
+      const solutionCountLabel = document.querySelector("#solutionCountLabel");
+      const solutionCountEl = document.querySelector("#solutionCount");
       const solveBtn = document.querySelector("#solveBtn");
+      const hideSolutionBtn = document.querySelector("#hideSolutionBtn");
       const resetBtn = document.querySelector("#resetBtn");
       const solutionNav = document.querySelector("#solutionNav");
       const solutionNoEl = document.querySelector("#solutionNo");
@@ -95,7 +103,6 @@
 
       let mode = "normal";
       let allYounessTilings = null;
-      let compatibleYounessTilings = null;
       let solutions = null;
       let currentIndex = -1;
       let cancelSearch = null;
@@ -103,15 +110,14 @@
       function updateNavigation() {
         const viewing = currentIndex >= 0;
         const count = solutions?.length ?? 0;
-        normalCountPanel.hidden = mode !== "normal";
-        normalCountLabel.textContent = fixedPlacements.size
+        solutionCountLabel.textContent = fixedPlacements.size
           ? "Solutions compatibles"
           : "Solutions générées";
-        normalCountEl.textContent = count.toLocaleString("fr-FR");
+        solutionCountEl.textContent = count.toLocaleString("fr-FR");
         solutionNav.hidden = !viewing;
-        solveBtn.textContent = viewing ? "Masquer la solution" : "Voir la solution";
+        hideSolutionBtn.hidden = !viewing;
         solveBtn.setAttribute("aria-expanded", String(viewing));
-        solveBtn.disabled = Boolean(cancelSearch && !viewing);
+        solveBtn.disabled = Boolean(cancelSearch);
         prevBtn.disabled = currentIndex <= 0;
         nextBtn.disabled = !viewing || currentIndex >= count - 1;
         solutionNoEl.textContent = viewing && count
@@ -121,18 +127,21 @@
 
       function updateControls() {
         const searching = Boolean(cancelSearch);
+        const lastPiece = moves.at(-1)?.piece;
         for (const item of legendEl.children) {
           const piece = item.dataset.piece;
-          const placement = fixedPlacements.get(piece);
-          item.disabled = searching || Boolean(placement);
-          item.classList.toggle("placed", Boolean(placement));
-          item.lastElementChild.textContent = placement ? `${piece} ✓` : piece;
-          item.setAttribute(
-            "aria-label",
-            placement ? `Pièce ${piece} posée` : `Poser la pièce ${piece}`,
-          );
+          const placed = fixedPlacements.has(piece);
+          const action = placed
+            ? `Retirer la pièce ${piece}${piece === lastPiece ? "" : " et les poses suivantes"}`
+            : `Poser la pièce ${piece}`;
+          item.disabled = searching;
+          item.classList.toggle("placed", placed);
+          item.lastElementChild.textContent = placed ? `${piece} ✓` : piece;
+          item.title = placed ? action : "";
+          item.setAttribute("aria-label", action);
         }
         placedCountEl.textContent = `${fixedPlacements.size} / ${PIECES.length} posées`;
+        undoNote.hidden = fixedPlacements.size === 0;
         resetBtn.disabled =
           !searching && !solutions?.length && fixedPlacements.size === 0 && currentIndex < 0;
         updateNavigation();
@@ -155,13 +164,9 @@
         updateControls();
       }
 
-      function stopSearch() {
+      function clearSolutions() {
         cancelSearch?.();
         cancelSearch = null;
-      }
-
-      function clearSolutions() {
-        stopSearch();
         solutions = null;
         currentIndex = -1;
       }
@@ -201,8 +206,9 @@
       }
 
       function withYounessTilings(useTilings) {
-        const cached = compatibleYounessTilings ?? allYounessTilings;
+        const cached = solutions ?? allYounessTilings;
         if (cached) {
+          solutions = cached;
           useTilings(cached);
           return;
         }
@@ -222,6 +228,7 @@
                 return;
               }
               allYounessTilings = tilings;
+              solutions = tilings;
               useTilings(tilings);
             },
             onError() {
@@ -234,17 +241,31 @@
         }
       }
 
-      function placePiece(placement, {
+      function placePiece(
+        placement,
+        compatibleSolutions,
         message = `Pièce ${placement.piece} posée.`,
-        compatibleSolutions = null,
-      } = {}) {
-        clearSolutions();
+      ) {
+        moves.push({ piece: placement.piece, previousSolutions: solutions });
         solutions = compatibleSolutions;
         fixedPlacements.set(placement.piece, placement);
+        currentIndex = -1;
         render();
         statusEl.textContent = fixedPlacements.size === PIECES.length
           ? "Plateau complété."
           : message;
+      }
+
+      function undoPlacement(piece) {
+        const index = moves.findIndex((move) => move.piece === piece);
+        const removed = moves.splice(index);
+        for (const move of removed) fixedPlacements.delete(move.piece);
+        solutions = removed[0].previousSolutions;
+        currentIndex = -1;
+        render();
+        statusEl.textContent = removed.length > 1
+          ? `Pose de la pièce ${piece} et poses suivantes annulées.`
+          : `Pièce ${piece} retirée.`;
       }
 
       function placementOf(solution, piece) {
@@ -264,7 +285,7 @@
             if (solutionSignature(solution) !== firstKey) compatibleSolutions.push(solution);
           },
           onDone() {
-            placePiece(placement, { compatibleSolutions });
+            placePiece(placement, compatibleSolutions);
           },
         });
         render();
@@ -316,19 +337,30 @@
         const compatibleSolutions = solutions.filter((solution) =>
           shapeKey(placementOf(solution, piece).cells) === position,
         );
-        placePiece(placement, { compatibleSolutions });
+        placePiece(placement, compatibleSolutions);
       }
 
       function choosePiece(piece) {
-        if (cancelSearch || fixedPlacements.has(piece)) return;
+        if (cancelSearch) return;
+        if (fixedPlacements.has(piece)) {
+          undoPlacement(piece);
+          return;
+        }
         if (mode === "youness") {
+          const previousPiece = moves.at(-1)?.piece;
           withYounessTilings((tilings) => {
-            const best = chooseYounessPlacement(tilings, piece, fixedPlacements);
-            compatibleYounessTilings = best.tilings;
+            const best = chooseYounessPlacement(tilings, piece, fixedPlacements, previousPiece);
+            if (!best.placement) {
+              statusEl.textContent =
+                `Aucune solution pour poser la pièce ${piece} au contact de la pièce ${previousPiece}.`;
+              return;
+            }
             const neighbors = best.neighborCount === 1 ? "pièce voisine" : "pièces voisines";
-            placePiece(best.placement, {
-              message: `Pièce ${piece} posée. ${best.neighborCount} ${neighbors} dans le pavage final.`,
-            });
+            placePiece(
+              best.placement,
+              best.tilings,
+              `Pièce ${piece} posée. ${best.neighborCount} ${neighbors} dans le pavage final.`,
+            );
           });
           return;
         }
@@ -336,34 +368,26 @@
         chooseNormalPiece(piece);
       }
 
-      function toggleSolution() {
-        if (currentIndex >= 0) {
-          stopSearch();
-          currentIndex = -1;
-          render();
-          showPlacementPrompt();
+      function displaySolutions() {
+        currentIndex = 0;
+        render();
+        statusEl.textContent = "Solution affichée.";
+      }
+
+      function showSolutions() {
+        if (cancelSearch) return;
+        if (solutions?.length) {
+          displaySolutions();
           return;
         }
-        if (cancelSearch) return;
 
         if (mode === "youness") {
-          withYounessTilings((tilings) => {
-            solutions = tilings;
-            currentIndex = 0;
-            render();
-            statusEl.textContent = "Solution affichée.";
-          });
-          return;
-        }
-
-        currentIndex = 0;
-        if (solutions?.length) {
-          render();
-          statusEl.textContent = "Solution affichée.";
+          withYounessTilings(displaySolutions);
           return;
         }
 
         solutions = [];
+        currentIndex = 0;
         render();
         statusEl.textContent = "Recherche de solutions…";
         searchNormal({
@@ -376,9 +400,16 @@
           },
           onDone() {
             if (solutions.length === 0) searchFailed("Aucun pavage trouvé.");
-            else statusEl.textContent = "Solution affichée.";
+            else if (currentIndex >= 0) statusEl.textContent = "Solution affichée.";
+            else showPlacementPrompt();
           },
         });
+      }
+
+      function hideSolutions() {
+        currentIndex = -1;
+        render();
+        if (!cancelSearch) showPlacementPrompt();
       }
 
       function navigate(offset) {
@@ -390,7 +421,8 @@
 
       function reset() {
         clearSolutions();
-        compatibleYounessTilings = null;
+        if (mode === "youness") solutions = allYounessTilings;
+        moves.length = 0;
         fixedPlacements.clear();
         render();
         showPlacementPrompt();
@@ -409,12 +441,20 @@
         });
       }
 
-      solveBtn.addEventListener("click", toggleSolution);
+      solveBtn.addEventListener("click", showSolutions);
+      hideSolutionBtn.addEventListener("click", hideSolutions);
       resetBtn.addEventListener("click", reset);
       prevBtn.addEventListener("click", () => navigate(-1));
       nextBtn.addEventListener("click", () => navigate(1));
 
-      createPentominoBoard(boardEl);
+      createPentominoBoard(boardEl, (x, y) => {
+        for (const { piece, cells } of fixedPlacements.values()) {
+          if (cells.some(([px, py]) => px === x && py === y)) {
+            choosePiece(piece);
+            return;
+          }
+        }
+      });
       for (const piece of PIECES) {
         const item = createPentominoButton(piece);
         item.addEventListener("click", () => choosePiece(piece));

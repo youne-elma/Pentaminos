@@ -70,7 +70,7 @@ function expandYounessTiling(tiling) {
   );
 }
 
-function chooseYounessPlacement(tilings, piece, fixedPlacements) {
+function chooseYounessPlacement(tilings, piece, fixedPlacements, previousPiece) {
   let bestNeighbors = -1;
   let bestFixedNeighbors = -1;
   let bestPlacement = null;
@@ -79,6 +79,7 @@ function chooseYounessPlacement(tilings, piece, fixedPlacements) {
 
   for (const tiling of tilings) {
     const { placement, neighbors } = tiling.pieces.get(piece);
+    if (previousPiece && !neighbors.has(previousPiece)) continue;
     if (neighbors.size < bestNeighbors) continue;
     let fixedNeighbors = 0;
     for (const neighbor of neighbors) {
