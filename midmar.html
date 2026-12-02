@@ -41,6 +41,10 @@
           </section>
 
           <section class="panel controls" aria-label="Commandes">
+            <div id="normalCountPanel" class="metric">
+              <span id="normalCountLabel">Solutions générées</span>
+              <strong id="normalCount">0</strong>
+            </div>
             <div class="control-row">
               <button id="solveBtn" class="btn" type="button" aria-expanded="false" aria-controls="solutionNav">
                 Voir la solution
@@ -79,6 +83,9 @@
       const modeButtons = document.querySelectorAll(".midmar-modes button");
       const legendEl = document.querySelector("#legend");
       const placedCountEl = document.querySelector("#placedCount");
+      const normalCountPanel = document.querySelector("#normalCountPanel");
+      const normalCountLabel = document.querySelector("#normalCountLabel");
+      const normalCountEl = document.querySelector("#normalCount");
       const solveBtn = document.querySelector("#solveBtn");
       const resetBtn = document.querySelector("#resetBtn");
       const solutionNav = document.querySelector("#solutionNav");
@@ -87,7 +94,6 @@
       const nextBtn = document.querySelector("#nextBtn");
 
       let mode = "normal";
-      let referenceSolution = null;
       let allYounessTilings = null;
       let compatibleYounessTilings = null;
       let solutions = null;
@@ -97,10 +103,15 @@
       function updateNavigation() {
         const viewing = currentIndex >= 0;
         const count = solutions?.length ?? 0;
+        normalCountPanel.hidden = mode !== "normal";
+        normalCountLabel.textContent = fixedPlacements.size
+          ? "Solutions compatibles"
+          : "Solutions générées";
+        normalCountEl.textContent = count.toLocaleString("fr-FR");
         solutionNav.hidden = !viewing;
         solveBtn.textContent = viewing ? "Masquer la solution" : "Voir la solution";
         solveBtn.setAttribute("aria-expanded", String(viewing));
-        solveBtn.disabled = Boolean(cancelSearch && !referenceSolution && !viewing);
+        solveBtn.disabled = Boolean(cancelSearch && !viewing);
         prevBtn.disabled = currentIndex <= 0;
         nextBtn.disabled = !viewing || currentIndex >= count - 1;
         solutionNoEl.textContent = viewing && count
@@ -109,11 +120,11 @@
       }
 
       function updateControls() {
-        const findingFirst = Boolean(cancelSearch && !referenceSolution);
+        const searching = Boolean(cancelSearch);
         for (const item of legendEl.children) {
           const piece = item.dataset.piece;
           const placement = fixedPlacements.get(piece);
-          item.disabled = findingFirst || Boolean(placement);
+          item.disabled = searching || Boolean(placement);
           item.classList.toggle("placed", Boolean(placement));
           item.lastElementChild.textContent = placement ? `${piece} ✓` : piece;
           item.setAttribute(
@@ -123,7 +134,7 @@
         }
         placedCountEl.textContent = `${fixedPlacements.size} / ${PIECES.length} posées`;
         resetBtn.disabled =
-          !cancelSearch && !referenceSolution && fixedPlacements.size === 0 && currentIndex < 0;
+          !searching && !solutions?.length && fixedPlacements.size === 0 && currentIndex < 0;
         updateNavigation();
       }
 
@@ -144,9 +155,13 @@
         updateControls();
       }
 
-      function clearSolutions() {
+      function stopSearch() {
         cancelSearch?.();
         cancelSearch = null;
+      }
+
+      function clearSolutions() {
+        stopSearch();
         solutions = null;
         currentIndex = -1;
       }
@@ -163,12 +178,12 @@
         statusEl.textContent = message;
       }
 
-      function search(limit, onSolution, onDone) {
+      function searchNormal({ limit, fixed, onSolution, onDone }) {
         try {
           cancelSearch = startPentominoSearch({
             limit,
             blocked: blockedCells,
-            fixed: fixedPlacements.values(),
+            fixed,
             onSolution,
             onDone() {
               cancelSearch = null;
@@ -219,8 +234,12 @@
         }
       }
 
-      function placePiece(placement, message = `Pièce ${placement.piece} posée.`) {
+      function placePiece(placement, {
+        message = `Pièce ${placement.piece} posée.`,
+        compatibleSolutions = null,
+      } = {}) {
         clearSolutions();
+        solutions = compatibleSolutions;
         fixedPlacements.set(placement.piece, placement);
         render();
         statusEl.textContent = fixedPlacements.size === PIECES.length
@@ -228,44 +247,104 @@
           : message;
       }
 
+      function placementOf(solution, piece) {
+        return solution.find((entry) => entry.piece === piece);
+      }
+
+      function countFirstNormalPlacement(piece, firstSolution) {
+        const placement = placementOf(firstSolution, piece);
+        const firstKey = solutionSignature(firstSolution);
+        const compatibleSolutions = [firstSolution];
+        currentIndex = -1;
+        statusEl.textContent = "Recherche des solutions compatibles…";
+        searchNormal({
+          limit: Infinity,
+          fixed: [placement],
+          onSolution(solution) {
+            if (solutionSignature(solution) !== firstKey) compatibleSolutions.push(solution);
+          },
+          onDone() {
+            placePiece(placement, { compatibleSolutions });
+          },
+        });
+        render();
+      }
+
+      function chooseNormalPiece(piece) {
+        if (fixedPlacements.size === 0) {
+          if (solutions?.length) {
+            countFirstNormalPlacement(piece, solutions[0]);
+            return;
+          }
+          statusEl.textContent = "Recherche d’un pavage complet…";
+          let firstSolution = null;
+          searchNormal({
+            limit: 1,
+            fixed: [],
+            onSolution(solution) {
+              firstSolution = solution;
+            },
+            onDone() {
+              if (firstSolution) countFirstNormalPlacement(piece, firstSolution);
+              else searchFailed("Aucun pavage trouvé.");
+            },
+          });
+          return;
+        }
+
+        const adjacent = new Set();
+        for (const { cells } of fixedPlacements.values()) {
+          for (const [x, y] of cells) {
+            adjacent.add(`${x - 1},${y}`);
+            adjacent.add(`${x + 1},${y}`);
+            adjacent.add(`${x},${y - 1}`);
+            adjacent.add(`${x},${y + 1}`);
+          }
+        }
+
+        const matchingSolution = solutions.find((solution) =>
+          placementOf(solution, piece).cells.some(([x, y]) => adjacent.has(`${x},${y}`)),
+        );
+        if (!matchingSolution) {
+          statusEl.textContent =
+            `Aucune solution pour poser la pièce ${piece} au contact des pièces déjà posées. Choisis une autre pièce.`;
+          return;
+        }
+
+        const placement = placementOf(matchingSolution, piece);
+        const position = shapeKey(placement.cells);
+        const compatibleSolutions = solutions.filter((solution) =>
+          shapeKey(placementOf(solution, piece).cells) === position,
+        );
+        placePiece(placement, { compatibleSolutions });
+      }
+
       function choosePiece(piece) {
-        if (fixedPlacements.has(piece)) return;
+        if (cancelSearch || fixedPlacements.has(piece)) return;
         if (mode === "youness") {
           withYounessTilings((tilings) => {
             const best = chooseYounessPlacement(tilings, piece, fixedPlacements);
             compatibleYounessTilings = best.tilings;
             const neighbors = best.neighborCount === 1 ? "pièce voisine" : "pièces voisines";
-            placePiece(
-              best.placement,
-              `Pièce ${piece} posée. ${best.neighborCount} ${neighbors} dans le pavage final.`,
-            );
+            placePiece(best.placement, {
+              message: `Pièce ${piece} posée. ${best.neighborCount} ${neighbors} dans le pavage final.`,
+            });
           });
           return;
         }
 
-        const placeFromReference = () => {
-          placePiece(referenceSolution.find((entry) => entry.piece === piece));
-        };
-        if (referenceSolution) {
-          placeFromReference();
-        } else if (!cancelSearch) {
-          statusEl.textContent = "Recherche d’un pavage complet…";
-          search(1, (solution) => {
-            referenceSolution = solution;
-            placeFromReference();
-          }, () => searchFailed("Aucun pavage trouvé."));
-        }
+        chooseNormalPiece(piece);
       }
 
       function toggleSolution() {
         if (currentIndex >= 0) {
-          if (referenceSolution || mode === "youness") currentIndex = -1;
-          else clearSolutions();
+          stopSearch();
+          currentIndex = -1;
           render();
           showPlacementPrompt();
           return;
         }
-        if (cancelSearch && !referenceSolution) return;
+        if (cancelSearch) return;
 
         if (mode === "youness") {
           withYounessTilings((tilings) => {
@@ -278,31 +357,27 @@
         }
 
         currentIndex = 0;
-        if (solutions || fixedPlacements.size === PIECES.length) {
-          solutions ??= [referenceSolution];
+        if (solutions?.length) {
           render();
-          statusEl.textContent = cancelSearch
-            ? "Recherche de solutions compatibles…"
-            : "Solution affichée.";
+          statusEl.textContent = "Solution affichée.";
           return;
         }
 
-        solutions = referenceSolution ? [referenceSolution] : [];
-        const referenceKey = referenceSolution && solutionSignature(referenceSolution);
+        solutions = [];
         render();
-        statusEl.textContent = referenceSolution
-          ? "Recherche de solutions compatibles…"
-          : "Recherche d’un pavage complet…";
-        search(SOLUTION_LIMIT, (solution) => {
-          if (solutions.length === SOLUTION_LIMIT) return;
-          if (referenceKey && referenceKey === solutionSignature(solution)) return;
-          referenceSolution ??= solution;
-          solutions.push(solution);
-          if (solutions.length === 1) render();
-          else updateNavigation();
-        }, () => {
-          if (solutions.length === 0) searchFailed("Aucun pavage trouvé.");
-          else if (currentIndex >= 0) statusEl.textContent = "Solution affichée.";
+        statusEl.textContent = "Recherche de solutions…";
+        searchNormal({
+          limit: SOLUTION_LIMIT,
+          fixed: [],
+          onSolution(solution) {
+            solutions.push(solution);
+            if (solutions.length === 1) render();
+            else updateNavigation();
+          },
+          onDone() {
+            if (solutions.length === 0) searchFailed("Aucun pavage trouvé.");
+            else statusEl.textContent = "Solution affichée.";
+          },
         });
       }
 
@@ -315,7 +390,6 @@
 
       function reset() {
         clearSolutions();
-        referenceSolution = null;
         compatibleYounessTilings = null;
         fixedPlacements.clear();
         render();
