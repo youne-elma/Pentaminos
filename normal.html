@@ -152,6 +152,10 @@
         z-index: 1;
       }
 
+      .cell.fixed {
+        border: 2px dashed #13202a;
+      }
+
       .cell::after {
         content: attr(data-detail);
         position: absolute;
@@ -216,6 +220,7 @@
 
       .control-row {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         align-items: center;
       }
@@ -321,14 +326,25 @@
         gap: 8px;
         min-width: 0;
         min-height: 56px;
+        text-align: left;
         border: 1px solid var(--line);
         border-radius: 8px;
         background: #fff;
+        color: var(--text);
         cursor: grab;
         font-weight: 800;
         padding: 7px;
         user-select: none;
         touch-action: none;
+      }
+
+      .legend-item.placed {
+        background: #e6f4f1;
+        color: var(--accent-strong);
+      }
+
+      .legend-item:disabled {
+        cursor: not-allowed;
       }
 
       .legend-item.active {
@@ -355,10 +371,6 @@
         width: 8px;
         height: 8px;
         border-radius: 2px;
-        background: transparent;
-      }
-
-      .mini-cell.filled {
         border: 1px solid rgba(31, 41, 51, 0.2);
       }
 
@@ -403,6 +415,12 @@
       .coord-line strong {
         font-size: 14px;
         color: var(--text);
+      }
+
+      .coord-fixed {
+        margin-right: 6px;
+        color: var(--accent-strong);
+        font-weight: 800;
       }
 
       .fixed-note {
@@ -456,10 +474,6 @@
           grid-template-columns: 1fr;
         }
 
-        .control-row {
-          flex-wrap: wrap;
-        }
-
         .btn {
           flex: 1 1 auto;
         }
@@ -474,7 +488,7 @@
           <h1>Pentaminos 8x8</h1>
           <p class="subtitle">Echiquier A-H / 1-8, 4 cases noires au choix.</p>
         </div>
-        <div id="status" class="status">Pret a calculer</div>
+        <div id="status" class="status" role="status">Prêt à calculer</div>
       </header>
 
       <section class="layout">
@@ -520,14 +534,14 @@
                   class="btn secondary mode-btn"
                   type="button"
                 >
-                  Mode piece
+                  Mode pièce
                 </button>
               </div>
               <div class="control-row">
                 <select
                   id="pieceSelect"
                   class="piece-select"
-                  aria-label="Piece a placer"
+                  aria-label="Pièce à placer ou modifier"
                 >
                   <option value="F">F</option>
                   <option value="I">I</option>
@@ -548,11 +562,27 @@
                 <button id="mirrorBtn" class="btn secondary" type="button">
                   Miroir
                 </button>
-                <button id="clearPieceBtn" class="btn secondary" type="button">
-                  Retirer piece
+              </div>
+              <div class="control-row">
+                <button
+                  id="clearPieceBtn"
+                  class="btn secondary"
+                  type="button"
+                  disabled
+                >
+                  Retirer la pièce
+                </button>
+                <button
+                  id="clearPiecesBtn"
+                  class="btn secondary"
+                  type="button"
+                  aria-label="Retirer toutes les pièces"
+                  disabled
+                >
+                  Tout retirer
                 </button>
               </div>
-              <div id="fixedNote" class="fixed-note">Aucune piece fixee</div>
+              <div id="fixedNote" class="fixed-note">Aucune pièce imposée</div>
               <div class="control-row">
                 <input
                   id="limitInput"
@@ -728,6 +758,12 @@
           [2, 2],
         ],
       };
+      const PIECE_ORIENTATIONS = Object.fromEntries(
+        Object.entries(PENTOMINOES).map(([piece, cells]) => [
+          piece,
+          orientations(cells),
+        ]),
+      );
       const DEFAULT_BLOCKED = ["0,0", "7,0", "0,7", "7,7"];
       const CELL_LABELS = [
         ["1", "2", "3", "4", "5", "6", "7", "8"],
@@ -762,6 +798,7 @@
       const rotateBtn = document.querySelector("#rotateBtn");
       const mirrorBtn = document.querySelector("#mirrorBtn");
       const clearPieceBtn = document.querySelector("#clearPieceBtn");
+      const clearPiecesBtn = document.querySelector("#clearPiecesBtn");
       const fixedNoteEl = document.querySelector("#fixedNote");
       const prevBtn = document.querySelector("#prevBtn");
       const nextBtn = document.querySelector("#nextBtn");
@@ -773,14 +810,14 @@
       const blockedCountEl = document.querySelector("#blockedCount");
 
       let worker = null;
+      let workerUrl = null;
       let solutions = [];
       let currentIndex = -1;
-      let running = false;
       let blockedCells = new Set(DEFAULT_BLOCKED);
       let activeMode = "blocked";
       let selectedPiece = "F";
-      let orientationIndex = 0;
-      let fixedPlacement = null;
+      let selectedShape = PIECE_ORIENTATIONS[selectedPiece][0];
+      const fixedPlacements = new Map();
       let dragState = null;
 
       function cellName(x, y) {
@@ -819,29 +856,50 @@
         return [...seen.values()];
       }
 
-      function selectedShape() {
-        const shapes = orientations(PENTOMINOES[selectedPiece]);
-        return shapes[orientationIndex % shapes.length];
-      }
-
       function updatePaletteSelection() {
-        for (const item of legendEl.querySelectorAll(".legend-item")) {
-          item.classList.toggle("active", item.dataset.piece === selectedPiece);
+        for (const option of pieceSelect.options) {
+          const piece = option.value;
+          option.textContent = fixedPlacements.has(piece)
+            ? `${piece} (posée)`
+            : piece;
+        }
+        for (const item of legendEl.children) {
+          const piece = item.dataset.piece;
+          const active = piece === selectedPiece;
+          const placement = fixedPlacements.get(piece);
+          item.classList.toggle("active", active);
+          item.classList.toggle("placed", Boolean(placement));
+          item.setAttribute("aria-pressed", String(active));
+          item.lastElementChild.textContent = placement
+            ? `${piece} (posée)`
+            : piece;
+          const shape = active
+            ? selectedShape
+            : normalize(placement?.cells ?? PENTOMINOES[piece]);
+          const miniCells = item.firstElementChild.children;
+          for (const [index, [x, y]] of shape.entries()) {
+            miniCells[index].style.gridColumn = String(x + 1);
+            miniCells[index].style.gridRow = String(y + 1);
+          }
         }
         pieceSelect.value = selectedPiece;
       }
 
       function selectPalettePiece(piece) {
-        if (running) return;
-        selectedPiece = piece;
-        orientationIndex = 0;
+        if (worker) return;
+        if (piece !== selectedPiece) {
+          selectedPiece = piece;
+          const placement = fixedPlacements.get(piece);
+          selectedShape = placement
+            ? normalize(placement.cells)
+            : PIECE_ORIENTATIONS[piece][0];
+        }
         setMode("piece");
         updatePaletteSelection();
-        setStatus(`Piece ${piece} selectionnee`);
+        setControls();
       }
 
-      function renderDragPreview(piece, clientX, clientY) {
-        const shape = selectedShape();
+      function renderDragPreview(piece, shape) {
         const width = Math.max(...shape.map(([x]) => x)) + 1;
         const height = Math.max(...shape.map(([, y]) => y)) + 1;
         const filled = new Set(shape.map(([x, y]) => `${x},${y}`));
@@ -858,7 +916,6 @@
             dragPreviewEl.append(previewCell);
           }
         }
-        dragPreviewEl.style.transform = `translate(${clientX + 12}px, ${clientY + 12}px)`;
       }
 
       function cellFromPoint(clientX, clientY) {
@@ -872,20 +929,19 @@
       }
 
       function startPieceDrag(event, piece) {
-        if (running || event.button > 0) return;
-        event.preventDefault();
-        selectedPiece = piece;
-        setMode("piece");
-        updatePaletteSelection();
+        if (worker || dragState || event.button !== 0) return;
+        selectPalettePiece(piece);
         dragState = {
           pointerId: event.pointerId,
           piece,
+          shape: selectedShape,
           moved: false,
           startX: event.clientX,
           startY: event.clientY,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
-        renderDragPreview(piece, event.clientX, event.clientY);
+        renderDragPreview(piece, selectedShape);
+        movePieceDrag(event);
       }
 
       function movePieceDrag(event) {
@@ -895,76 +951,86 @@
           event.clientY - dragState.startY,
         );
         dragState.moved = dragState.moved || distance > 3;
-        renderDragPreview(dragState.piece, event.clientX, event.clientY);
+        dragPreviewEl.style.transform = `translate(${event.clientX + 12}px, ${event.clientY + 12}px)`;
       }
 
       function endPieceDrag(event) {
         if (!dragState || event.pointerId !== dragState.pointerId) return;
-        const dropCell = cellFromPoint(event.clientX, event.clientY);
+        const { piece, shape, moved } = dragState;
+        dragState = null;
         dragPreviewEl.replaceChildren();
         dragPreviewEl.style.transform = "translate(-999px, -999px)";
-        if (dropCell && dragState.moved) {
-          placeFixedPiece(dropCell.x, dropCell.y);
+        if (!moved || event.type !== "pointerup") return;
+        const dropCell = cellFromPoint(event.clientX, event.clientY);
+        if (dropCell) {
+          placeFixedPiece(piece, shape, dropCell.x, dropCell.y);
+        } else {
+          setStatus("Dépose la pièce sur le plateau.");
         }
-        dragState = null;
       }
 
-      function fixedCellKeys() {
-        if (!fixedPlacement) return new Set();
-        return new Set(fixedPlacement.cells.map(([x, y]) => `${x},${y}`));
+      function fixedPieceAt(x, y) {
+        for (const { piece, cells } of fixedPlacements.values()) {
+          if (cells.some(([px, py]) => px === x && py === y)) return piece;
+        }
+        return null;
       }
 
       function setMode(mode) {
         activeMode = mode;
         blackModeBtn.classList.toggle("active", mode === "blocked");
         pieceModeBtn.classList.toggle("active", mode === "piece");
-        setStatus(
-          mode === "piece"
-            ? "Clique pour poser la piece"
-            : "Choisis 4 cases noires",
-        );
+        if (mode === "piece") {
+          const action = fixedPlacements.has(selectedPiece) ? "déplacer" : "poser";
+          setStatus(`Clique sur le plateau pour ${action} la pièce ${selectedPiece}.`);
+        } else {
+          setStatus("Choisis 4 cases noires");
+        }
       }
 
       function updateFixedNote() {
-        if (!fixedPlacement) {
-          fixedNoteEl.textContent = "Aucune piece fixee";
-          return;
-        }
-        const cells = fixedPlacement.cells
-          .map(([x, y]) => `${cellLabel(x, y)} (${cellName(x, y)})`)
-          .join(" ");
-        fixedNoteEl.textContent = `Piece ${fixedPlacement.piece} fixee: ${cells}`;
+        const count = fixedPlacements.size;
+        const label = count === 1 ? "pièce imposée" : "pièces imposées";
+        fixedNoteEl.textContent = count
+          ? `${count} ${label}. Sélectionne une pièce posée pour la modifier ou la retirer.`
+          : "Aucune pièce imposée";
       }
 
-      function placeFixedPiece(anchorX, anchorY) {
-        if (running) return;
-        const cells = selectedShape().map(([x, y]) => [
-          x + anchorX,
-          y + anchorY,
-        ]);
-        const invalid = cells.some(([x, y]) => {
-          const key = `${x},${y}`;
-          return x < 0 || x >= 8 || y < 0 || y >= 8 || blockedCells.has(key);
-        });
-        if (invalid) {
-          setStatus("Placement impossible");
-          return;
+      function placeFixedPiece(piece, shape, anchorX, anchorY) {
+        if (worker) return;
+        const cells = shape.map(([x, y]) => [x + anchorX, y + anchorY]);
+        for (const [x, y] of cells) {
+          if (x < 0 || x >= 8 || y < 0 || y >= 8) {
+            setStatus(`La pièce ${piece} dépasse du plateau.`);
+            return;
+          }
+          if (blockedCells.has(`${x},${y}`)) {
+            setStatus(`La pièce ${piece} recouvre la case bloquée ${cellName(x, y)}.`);
+            return;
+          }
+          const other = fixedPieceAt(x, y);
+          if (other && other !== piece) {
+            setStatus(`La pièce ${piece} chevauche la pièce ${other}.`);
+            return;
+          }
         }
+        const wasPlaced = fixedPlacements.has(piece);
+        fixedPlacements.set(piece, { piece, cells });
         clearSolutions();
-        fixedPlacement = {
-          piece: selectedPiece,
-          cells: cells.sort((a, b) => a[1] - b[1] || a[0] - b[0]),
-        };
-        createBoard();
-        setStatus(`Piece ${selectedPiece} fixee`);
+        setStatus(`Pièce ${piece} ${wasPlaced ? "modifiée" : "posée"}.`);
       }
 
       function clearFixedPiece() {
-        if (running) return;
+        if (worker || !fixedPlacements.delete(selectedPiece)) return;
         clearSolutions();
-        fixedPlacement = null;
-        createBoard();
-        setStatus("Piece retiree");
+        setStatus(`Pièce ${selectedPiece} retirée.`);
+      }
+
+      function clearFixedPieces() {
+        if (worker) return;
+        fixedPlacements.clear();
+        clearSolutions();
+        setStatus("Toutes les pièces imposées ont été retirées.");
       }
 
       function createBoard() {
@@ -983,59 +1049,51 @@
           boardEl.append(rowAxis);
           for (let x = 0; x < 8; x += 1) {
             const cell = document.createElement("div");
-            const isBlocked = blockedCells.has(`${x},${y}`);
-            cell.className = `cell ${isBlocked ? "blocked" : "empty"}`;
+            cell.className = "cell";
             cell.dataset.x = String(x);
             cell.dataset.y = String(y);
             cell.dataset.coord = cellName(x, y);
             cell.dataset.label = cellLabel(x, y);
-            cell.dataset.detail = cellName(x, y);
-            cell.textContent = cellLabel(x, y);
             cell.addEventListener("click", () => handleCellClick(x, y));
             boardEl.append(cell);
           }
         }
-        renderFixedPlacement();
-        updateBlockedMetrics();
-        updateFixedNote();
       }
 
       function createLegend() {
         legendEl.replaceChildren();
         for (const piece of PIECES) {
-          const item = document.createElement("div");
+          const item = document.createElement("button");
+          item.type = "button";
           item.className = "legend-item";
           item.dataset.piece = piece;
           const swatch = document.createElement("span");
           swatch.className = "swatch";
-          const shape = normalize(PENTOMINOES[piece]);
-          const filled = new Set(shape.map(([x, y]) => `${x},${y}`));
-          for (let y = 0; y < 5; y += 1) {
-            for (let x = 0; x < 5; x += 1) {
-              const mini = document.createElement("span");
-              mini.className = `mini-cell ${filled.has(`${x},${y}`) ? "filled" : ""}`;
-              if (filled.has(`${x},${y}`))
-                mini.style.background = COLORS[piece];
-              swatch.append(mini);
-            }
+          swatch.setAttribute("aria-hidden", "true");
+          for (let index = 0; index < 5; index += 1) {
+            const mini = document.createElement("span");
+            mini.className = "mini-cell";
+            mini.style.background = COLORS[piece];
+            swatch.append(mini);
           }
           const label = document.createElement("span");
-          label.textContent = piece;
           item.append(swatch, label);
-          item.addEventListener("click", () => selectPalettePiece(piece));
+          item.addEventListener("click", (event) => {
+            if (event.detail === 0) selectPalettePiece(piece);
+          });
           item.addEventListener("pointerdown", (event) =>
             startPieceDrag(event, piece),
           );
           legendEl.append(item);
         }
-        updatePaletteSelection();
       }
 
       function setStatus(text) {
         statusEl.textContent = text;
       }
 
-      function setControls(running) {
+      function setControls() {
+        const running = Boolean(worker);
         solveBtn.disabled = running;
         limitInput.disabled = running;
         cornersBtn.disabled = running;
@@ -1045,22 +1103,12 @@
         pieceSelect.disabled = running;
         rotateBtn.disabled = running;
         mirrorBtn.disabled = running;
-        clearPieceBtn.disabled = running;
+        clearPieceBtn.disabled = running || !fixedPlacements.has(selectedPiece);
+        clearPiecesBtn.disabled = running || fixedPlacements.size === 0;
+        for (const item of legendEl.children) item.disabled = running;
         prevBtn.disabled = running || currentIndex <= 0;
         nextBtn.disabled =
           running || currentIndex < 0 || currentIndex >= solutions.length - 1;
-      }
-
-      function renderFixedPlacement() {
-        if (!fixedPlacement) return;
-        for (const [x, y] of fixedPlacement.cells) {
-          const cell = boardEl.querySelector(`[data-x="${x}"][data-y="${y}"]`);
-          if (!cell || blockedCells.has(`${x},${y}`)) continue;
-          cell.className = "cell";
-          cell.style.background = COLORS[fixedPlacement.piece];
-          cell.dataset.detail = cell.dataset.label;
-          cell.textContent = fixedPlacement.piece;
-        }
       }
 
       function updateBlockedMetrics() {
@@ -1068,321 +1116,240 @@
         openCellsEl.textContent = String(64 - blockedCells.size);
       }
 
+      function stopWorker() {
+        worker?.terminate();
+        worker = null;
+        if (workerUrl) {
+          URL.revokeObjectURL(workerUrl);
+          workerUrl = null;
+        }
+      }
+
       function clearSolutions() {
+        stopWorker();
         solutions = [];
         currentIndex = -1;
-        coordsEl.textContent = "";
         solutionNoEl.textContent = "0 / 0";
-        if (worker) {
-          worker.terminate();
-          worker = null;
-        }
-        setControls(running);
+        renderPlacements(fixedPlacements.values());
+        updateFixedNote();
+        updatePaletteSelection();
+        setControls();
       }
 
       function toggleBlockedCell(x, y) {
-        if (running) return;
+        if (worker) return;
         const key = `${x},${y}`;
-        clearSolutions();
         if (blockedCells.has(key)) {
           blockedCells.delete(key);
-        } else if (fixedCellKeys().has(key)) {
-          setStatus("Case occupee par la piece fixee");
-          return;
-        } else if (blockedCells.size < 4) {
-          blockedCells.add(key);
         } else {
-          setStatus("Maximum 4 cases noires");
-          return;
+          const piece = fixedPieceAt(x, y);
+          if (piece) {
+            setStatus(`La case ${cellName(x, y)} est occupée par la pièce ${piece}.`);
+            return;
+          }
+          if (blockedCells.size === 4) {
+            setStatus("Maximum 4 cases noires");
+            return;
+          }
+          blockedCells.add(key);
         }
-        createBoard();
+        clearSolutions();
         setStatus(
           blockedCells.size === 4
-            ? "Pret a calculer"
+            ? "Prêt à calculer"
             : "Choisis 4 cases noires",
         );
       }
 
       function setDefaultBlocked() {
-        if (running) return;
-        clearSolutions();
+        if (worker) return;
         blockedCells = new Set(DEFAULT_BLOCKED);
-        if ([...fixedCellKeys()].some((key) => blockedCells.has(key))) {
-          fixedPlacement = null;
+        const removedPieces = [];
+        for (const { piece, cells } of fixedPlacements.values()) {
+          if (cells.some(([x, y]) => blockedCells.has(`${x},${y}`))) {
+            fixedPlacements.delete(piece);
+            removedPieces.push(piece);
+          }
         }
-        createBoard();
-        setStatus("Coins selectionnes");
+        clearSolutions();
+        setStatus(
+          removedPieces.length
+            ? `Coins sélectionnés. Retrait de ${removedPieces.join(", ")}.`
+            : "Coins sélectionnés",
+        );
       }
 
       function clearBlocked() {
-        if (running) return;
-        clearSolutions();
+        if (worker) return;
         blockedCells = new Set();
-        createBoard();
+        clearSolutions();
         setStatus("Choisis 4 cases noires");
       }
 
       function handleCellClick(x, y) {
         if (activeMode === "piece") {
-          placeFixedPiece(x, y);
+          placeFixedPiece(selectedPiece, selectedShape, x, y);
         } else {
           toggleBlockedCell(x, y);
         }
       }
 
-      function renderSolution(solution) {
+      function renderPlacements(placements) {
+        const sorted = [...placements].sort((a, b) =>
+          a.piece.localeCompare(b.piece),
+        );
         const byCell = new Map();
-        for (const placement of solution) {
+        for (const placement of sorted) {
           for (const [x, y] of placement.cells) {
             byCell.set(`${x},${y}`, placement.piece);
           }
         }
 
         for (const cell of boardEl.querySelectorAll(".cell")) {
-          const x = Number(cell.dataset.x);
-          const y = Number(cell.dataset.y);
-          const key = `${x},${y}`;
-          if (blockedCells.has(key)) {
-            cell.className = "cell blocked";
-            cell.style.background = "";
-            cell.dataset.detail = cell.dataset.coord;
-            cell.textContent = cell.dataset.label;
-            continue;
-          }
+          const key = `${cell.dataset.x},${cell.dataset.y}`;
           const piece = byCell.get(key);
-          cell.className = `cell ${piece ? "" : "empty"}`;
-          cell.style.background = piece ? COLORS[piece] : "";
+          const blocked = blockedCells.has(key);
+          cell.classList.toggle("blocked", blocked);
+          cell.classList.toggle("empty", !blocked && !piece);
+          cell.classList.toggle("fixed", fixedPlacements.has(piece));
+          cell.style.backgroundColor = piece ? COLORS[piece] : "";
           cell.dataset.detail = piece ? cell.dataset.label : cell.dataset.coord;
           cell.textContent = piece || cell.dataset.label;
         }
 
-        const lines = [...solution]
-          .sort((a, b) => a.piece.localeCompare(b.piece))
-          .map((placement) => {
-            const row = document.createElement("div");
-            row.className = "coord-line";
-            const title = document.createElement("strong");
-            title.textContent = placement.piece;
-            const coords = document.createElement("span");
-            coords.textContent = placement.cells
+        const lines = sorted.map(({ piece, cells }) => {
+          const row = document.createElement("div");
+          row.className = "coord-line";
+          const title = document.createElement("strong");
+          title.textContent = piece;
+          const coords = document.createElement("span");
+          if (fixedPlacements.has(piece)) {
+            const label = document.createElement("span");
+            label.className = "coord-fixed";
+            label.textContent = "Imposée ";
+            coords.append(label);
+          }
+          coords.append(
+            cells
               .map(([x, y]) => `${cellLabel(x, y)} (${cellName(x, y)})`)
-              .join(" ");
-            row.append(title, coords);
-            return row;
-          });
+              .join(" "),
+          );
+          row.append(title, coords);
+          return row;
+        });
         coordsEl.replaceChildren(...lines);
-        solutionNoEl.textContent = `${currentIndex + 1} / ${solutions.length}`;
         updateBlockedMetrics();
       }
 
       function resetView() {
         clearSolutions();
-        createBoard();
         setStatus(
           blockedCells.size === 4
-            ? "Pret a calculer"
+            ? "Prêt à calculer"
             : "Choisis 4 cases noires",
         );
-        setControls(false);
       }
 
       function showSolution(index) {
         if (index < 0 || index >= solutions.length) return;
         currentIndex = index;
-        renderSolution(solutions[currentIndex]);
-        setStatus("Solution affichee");
-        setControls(false);
+        renderPlacements(solutions[currentIndex]);
+        solutionNoEl.textContent = `${currentIndex + 1} / ${solutions.length}`;
+        setStatus("Solution affichée");
+        setControls();
       }
 
       function startSolving() {
+        if (worker) return;
         if (blockedCells.size !== 4) {
           setStatus("Il faut exactement 4 cases noires");
           return;
         }
         clearSolutions();
-        createBoard();
         const limit = Math.max(
           1,
           Math.min(3000, Number(limitInput.value) || 50),
         );
         limitInput.value = String(limit);
-        setStatus("Calcul en cours...");
-        running = true;
-        setControls(true);
-
+        const fixed = [...fixedPlacements.values()];
+        const noSolution = fixed.length
+          ? "Aucune solution avec ces pièces imposées"
+          : "Aucune solution";
         const workerCode = `(${solverWorker.toString()})()`;
-        worker = new Worker(
-          URL.createObjectURL(
+        try {
+          workerUrl = URL.createObjectURL(
             new Blob([workerCode], { type: "text/javascript" }),
-          ),
-        );
-        worker.onmessage = (event) => {
-          const { type, solution, count, elapsedMs } = event.data;
-          if (type === "solution") {
-            solutions.push(solution);
-            if (currentIndex === -1) {
-              currentIndex = 0;
-              renderSolution(solution);
+          );
+          const solver = new Worker(workerUrl);
+          worker = solver;
+          const finish = (status) => {
+            if (worker !== solver) return;
+            stopWorker();
+            setControls();
+            setStatus(status);
+          };
+          solver.onmessage = (event) => {
+            if (worker !== solver) return;
+            const { type, solution, count, elapsedMs } = event.data;
+            if (type === "solution") {
+              solutions.push(solution);
+              if (currentIndex === -1) {
+                currentIndex = 0;
+                renderPlacements(solution);
+              }
+              solutionNoEl.textContent = `${currentIndex + 1} / ${solutions.length}`;
+              setStatus(`${solutions.length} solution(s) trouvée(s)`);
             }
-            solutionNoEl.textContent = `${currentIndex + 1} / ${solutions.length}`;
-            setStatus(`${solutions.length} solution(s) trouvee(s)`);
-            setControls(true);
-          }
-          if (type === "done") {
-            const seconds = (elapsedMs / 1000).toFixed(2);
-            setStatus(
-              count ? `${count} solution(s), ${seconds}s` : "Aucune solution",
-            );
-            running = false;
-            setControls(false);
-            worker = null;
-          }
-        };
-        worker.postMessage({
-          limit,
-          blocked: [...blockedCells].map((key) => key.split(",").map(Number)),
-          fixed: fixedPlacement,
-        });
+            if (type === "done") {
+              const seconds = (elapsedMs / 1000).toFixed(2);
+              finish(count ? `${count} solution(s), ${seconds}s` : noSolution);
+            }
+          };
+          const fail = () => {
+            finish("Erreur pendant le calcul. Tu peux relancer la recherche.");
+          };
+          solver.onerror = fail;
+          solver.onmessageerror = fail;
+          solver.postMessage({
+            limit,
+            blocked: [...blockedCells],
+            fixed,
+            orientationsByPiece: PIECE_ORIENTATIONS,
+          });
+          setStatus("Calcul en cours...");
+          setControls();
+        } catch {
+          stopWorker();
+          setControls();
+          setStatus("Impossible de démarrer le calcul.");
+        }
       }
 
       function solverWorker() {
         const BOARD_SIZE = 8;
-        const LETTERS = "ABCDEFGH";
-        let removed = new Set();
-        const PENTOMINOES = {
-          F: [
-            [1, 0],
-            [0, 1],
-            [1, 1],
-            [1, 2],
-            [2, 2],
-          ],
-          I: [
-            [0, 0],
-            [0, 1],
-            [0, 2],
-            [0, 3],
-            [0, 4],
-          ],
-          L: [
-            [0, 0],
-            [0, 1],
-            [0, 2],
-            [0, 3],
-            [1, 3],
-          ],
-          P: [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-            [1, 1],
-            [0, 2],
-          ],
-          N: [
-            [2, 0],
-            [3, 0],
-            [0, 1],
-            [1, 1],
-            [2, 1],
-          ],
-          T: [
-            [0, 0],
-            [1, 0],
-            [2, 0],
-            [1, 1],
-            [1, 2],
-          ],
-          U: [
-            [0, 0],
-            [2, 0],
-            [0, 1],
-            [1, 1],
-            [2, 1],
-          ],
-          V: [
-            [0, 0],
-            [0, 1],
-            [0, 2],
-            [1, 2],
-            [2, 2],
-          ],
-          W: [
-            [0, 0],
-            [0, 1],
-            [1, 1],
-            [1, 2],
-            [2, 2],
-          ],
-          X: [
-            [1, 0],
-            [0, 1],
-            [1, 1],
-            [2, 1],
-            [1, 2],
-          ],
-          Y: [
-            [0, 0],
-            [0, 1],
-            [0, 2],
-            [0, 3],
-            [1, 1],
-          ],
-          Z: [
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [1, 2],
-            [2, 2],
-          ],
-        };
 
-        function normalize(cells) {
-          const minX = Math.min(...cells.map(([x]) => x));
-          const minY = Math.min(...cells.map(([, y]) => y));
-          return cells
-            .map(([x, y]) => [x - minX, y - minY])
-            .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-        }
-
-        function key(cells) {
-          return cells.map(([x, y]) => `${x},${y}`).join(";");
-        }
-
-        function orientations(cells) {
-          const seen = new Map();
-          for (const sx of [1, -1]) {
-            for (const sy of [1, -1]) {
-              const transformed = cells.map(([x, y]) => [x * sx, y * sy]);
-              for (const candidate of [
-                normalize(transformed),
-                normalize(transformed.map(([x, y]) => [y, x])),
-              ]) {
-                seen.set(key(candidate), candidate);
+        function regionsAreDivisibleByFive(board) {
+          // Chaque pièce couvre ses cinq cases dans une seule zone libre.
+          const unchecked = new Set(board);
+          for (const cell of board) {
+            if (!unchecked.delete(cell)) continue;
+            const region = [cell.split(",").map(Number)];
+            for (let index = 0; index < region.length; index += 1) {
+              const [x, y] = region[index];
+              const neighbors = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+              for (const [nx, ny] of neighbors) {
+                if (unchecked.delete(`${nx},${ny}`)) region.push([nx, ny]);
               }
             }
+            if (region.length % 5 !== 0) return false;
           }
-          return [...seen.values()];
+          return true;
         }
 
-        function cellName([x, y]) {
-          return `${LETTERS[x]}${y + 1}`;
-        }
-
-        function validCells() {
-          const cells = [];
-          for (let y = 0; y < BOARD_SIZE; y += 1) {
-            for (let x = 0; x < BOARD_SIZE; x += 1) {
-              if (!removed.has(`${x},${y}`)) cells.push([x, y]);
-            }
-          }
-          return cells;
-        }
-
-        function buildRows() {
-          const board = new Set(validCells().map(([x, y]) => `${x},${y}`));
+        function buildRows(board, pieces) {
           const placements = [];
-          for (const [piece, cells] of Object.entries(PENTOMINOES)) {
-            for (const shape of orientations(cells)) {
+          for (const [piece, shapes] of pieces) {
+            for (const shape of shapes) {
               const width = Math.max(...shape.map(([x]) => x)) + 1;
               const height = Math.max(...shape.map(([, y]) => y)) + 1;
               for (
@@ -1395,13 +1362,10 @@
                   xOffset <= BOARD_SIZE - width;
                   xOffset += 1
                 ) {
-                  const placed = shape
-                    .map(([x, y]) => [x + xOffset, y + yOffset])
-                    .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+                  const placed = shape.map(([x, y]) => [x + xOffset, y + yOffset]);
                   if (placed.every(([x, y]) => board.has(`${x},${y}`))) {
                     const columns = new Set([`piece:${piece}`]);
-                    for (const cell of placed)
-                      columns.add(`cell:${cellName(cell)}`);
+                    for (const [x, y] of placed) columns.add(`cell:${x},${y}`);
                     placements.push({
                       placement: { piece, cells: placed },
                       columns,
@@ -1414,27 +1378,42 @@
           return placements;
         }
 
-        function sameCells(a, b) {
-          return key(a) === key(b);
-        }
-
         function solutionSignature(solution) {
           return solution
             .map(({ piece, cells }) => {
               const sortedCells = [...cells].sort(
                 (a, b) => a[1] - b[1] || a[0] - b[0],
               );
-              return `${piece}:${key(sortedCells)}`;
+              const cellsKey = sortedCells.map(([x, y]) => `${x},${y}`).join(";");
+              return `${piece}:${cellsKey}`;
             })
             .sort()
             .join("|");
         }
 
-        function solve(limit, fixed) {
-          const rows = buildRows();
+        function solve({ limit, blocked, fixed, orientationsByPiece }) {
+          const board = new Set();
+          for (let y = 0; y < BOARD_SIZE; y += 1) {
+            for (let x = 0; x < BOARD_SIZE; x += 1) {
+              board.add(`${x},${y}`);
+            }
+          }
+          for (const cell of blocked) board.delete(cell);
+          const pieces = new Map(Object.entries(orientationsByPiece));
+          for (const { piece, cells } of fixed) {
+            if (cells.length !== 5 || !pieces.delete(piece)) return 0;
+            for (const [x, y] of cells) {
+              if (!board.delete(`${x},${y}`)) return 0;
+            }
+          }
+          if (board.size !== 5 * pieces.size || !regionsAreDivisibleByFive(board)) {
+            return 0;
+          }
+
+          const rows = buildRows(board, pieces);
           const columns = [
-            ...Object.keys(PENTOMINOES).map((piece) => `piece:${piece}`),
-            ...validCells().map((cell) => `cell:${cellName(cell)}`),
+            ...[...pieces.keys()].map((piece) => `piece:${piece}`),
+            ...[...board].map((cell) => `cell:${cell}`),
           ];
           const columnToRows = new Map(
             columns.map((column) => [column, new Set()]),
@@ -1485,9 +1464,10 @@
           function search() {
             if (found >= limit) return;
             if (activeColumns.size === 0) {
-              const solution = partial.map(
-                (rowIndex) => rows[rowIndex].placement,
-              );
+              const solution = [
+                ...fixed,
+                ...partial.map((rowIndex) => rows[rowIndex].placement),
+              ];
               const signature = solutionSignature(solution);
               if (seenSolutions.has(signature)) return;
               seenSolutions.add(signature);
@@ -1527,27 +1507,13 @@
             }
           }
 
-          if (fixed) {
-            const fixedCells = [...fixed.cells].sort(
-              (a, b) => a[1] - b[1] || a[0] - b[0],
-            );
-            const fixedRowIndex = rows.findIndex(
-              (row) =>
-                row.placement.piece === fixed.piece &&
-                sameCells(row.placement.cells, fixedCells),
-            );
-            if (fixedRowIndex === -1) return 0;
-            coverRow(fixedRowIndex);
-          }
-
           search();
           return found;
         }
 
         onmessage = (event) => {
           const started = performance.now();
-          removed = new Set(event.data.blocked.map(([x, y]) => `${x},${y}`));
-          const count = solve(event.data.limit, event.data.fixed);
+          const count = solve(event.data);
           postMessage({
             type: "done",
             count,
@@ -1559,32 +1525,24 @@
       solveBtn.addEventListener("click", startSolving);
       blackModeBtn.addEventListener("click", () => setMode("blocked"));
       pieceModeBtn.addEventListener("click", () => setMode("piece"));
-      pieceSelect.addEventListener("change", () => {
-        selectedPiece = pieceSelect.value;
-        orientationIndex = 0;
-        setMode("piece");
-        updatePaletteSelection();
-        setStatus(`Piece ${selectedPiece} selectionnee`);
-      });
+      pieceSelect.addEventListener("change", () =>
+        selectPalettePiece(pieceSelect.value),
+      );
       rotateBtn.addEventListener("click", () => {
-        orientationIndex =
-          (orientationIndex + 1) %
-          orientations(PENTOMINOES[selectedPiece]).length;
+        const shapes = PIECE_ORIENTATIONS[selectedPiece];
+        const current = shapeKey(selectedShape);
+        const index = shapes.findIndex((shape) => shapeKey(shape) === current);
+        selectedShape = shapes[(index + 1) % shapes.length];
+        updatePaletteSelection();
         setMode("piece");
-        setStatus("Orientation suivante");
       });
       mirrorBtn.addEventListener("click", () => {
-        const shape = selectedShape().map(([x, y]) => [-x, y]);
-        const target = shapeKey(normalize(shape));
-        const shapes = orientations(PENTOMINOES[selectedPiece]);
-        orientationIndex = Math.max(
-          0,
-          shapes.findIndex((candidate) => shapeKey(candidate) === target),
-        );
+        selectedShape = normalize(selectedShape.map(([x, y]) => [-x, y]));
+        updatePaletteSelection();
         setMode("piece");
-        setStatus("Miroir applique");
       });
       clearPieceBtn.addEventListener("click", clearFixedPiece);
+      clearPiecesBtn.addEventListener("click", clearFixedPieces);
       window.addEventListener("pointermove", movePieceDrag);
       window.addEventListener("pointerup", endPieceDrag);
       window.addEventListener("pointercancel", endPieceDrag);
@@ -1596,7 +1554,7 @@
 
       createBoard();
       createLegend();
-      setControls(false);
+      clearSolutions();
     </script>
   </body>
 </html>
